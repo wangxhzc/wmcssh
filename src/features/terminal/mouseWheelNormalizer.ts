@@ -2,29 +2,48 @@ import type { Terminal } from "@xterm/xterm";
 
 export function installMouseWheelNormalizer(element: HTMLElement, terminal: Terminal) {
   let dispatching = false;
+  let previousMode: "local" | "report" | undefined;
   let remainder = 0;
   const handleWheel = (event: WheelEvent) => {
     if (dispatching) return;
-    if (terminal.modes.mouseTrackingMode === "none" || event.shiftKey || event.ctrlKey || event.metaKey || !event.deltaY) {
+    const local = terminal.modes.mouseTrackingMode === "none";
+    const deltaMode = event.deltaMode;
+    if (event.shiftKey || event.ctrlKey || event.metaKey || !event.deltaY ||
+        (local && (terminal.buffer.active.type !== "normal" || terminal.options.scrollback === 0))) {
       remainder = 0;
+      previousMode = undefined;
       return;
     }
-    const screen = element.querySelector(".xterm-screen");
-    const rowHeight = (screen?.getBoundingClientRect().height ?? 0) / terminal.rows;
-    if (event.deltaMode === 0 && rowHeight <= 0) return;
+    const mode = local ? "local" : "report";
+    if (previousMode !== mode) {
+      remainder = 0;
+      previousMode = mode;
+    }
     let lines = event.deltaY;
-    if (event.deltaMode === 0) lines /= rowHeight;
-    else if (event.deltaMode === 2) lines *= terminal.rows;
+    if (deltaMode === WheelEvent.DOM_DELTA_PIXEL) {
+      const screen = element.querySelector(".xterm-screen");
+      const rowHeight = (screen?.getBoundingClientRect().height ?? 0) / terminal.rows;
+      if (rowHeight <= 0) return;
+      lines /= rowHeight;
+    } else if (deltaMode === WheelEvent.DOM_DELTA_PAGE) {
+      lines *= terminal.rows;
+    }
     if (event.altKey && terminal.options.fastScrollModifier === "alt") lines *= terminal.options.fastScrollSensitivity ?? 5;
     lines *= terminal.options.scrollSensitivity ?? 1;
     if (Math.sign(lines) !== Math.sign(remainder)) remainder = 0;
     remainder += lines;
-    const count = Math.min(32, Math.floor(Math.abs(remainder)));
-    const direction = Math.sign(remainder);
-    remainder = (Math.abs(remainder) % 1) * direction;
+    const wholeLines = Math.trunc(remainder);
+    remainder %= 1;
     event.preventDefault();
     event.stopImmediatePropagation();
+    if (local) {
+      // Scroll the buffer directly even when the DOM viewport is already at its pixel limit.
+      if (wholeLines) terminal.scrollLines(wholeLines);
+      return;
+    }
     // xterm 5.5 emits one mouse report per DOM event, ignoring its line count.
+    const count = Math.min(32, Math.abs(wholeLines));
+    const direction = Math.sign(wholeLines);
     dispatching = true;
     try {
       for (let index = 0; index < count; index++) {
