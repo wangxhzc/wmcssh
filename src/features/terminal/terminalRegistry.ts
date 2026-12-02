@@ -108,6 +108,7 @@ class TerminalRegistry {
       lineHeight: settings.lineHeight,
       letterSpacing,
       theme: defaultTerminalTheme,
+      minimumContrastRatio: 4.5,
       allowProposedApi: true
     });
 
